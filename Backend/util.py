@@ -4,26 +4,25 @@ util.py — Utilitários, persistência e compiladores de texto.
 Contém: constantes de configuração, funções de I/O (JSON),
 formatadores de mensagem e compiladores do Hub Automático.
 """
-import logging
 import json
-import feedparser
-from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any
-from functools import lru_cache
-import time
+import logging
 import threading
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
+
+import feedparser
 import requests
 
-from apifinanceira import buscar_preco_hgbrasil, buscar_preco_coingecko
+from apifinanceira import buscar_preco_coingecko, buscar_preco_hgbrasil
 
 logger = logging.getLogger(__name__)
-
 lock_io = threading.Lock()
 
-# --- Configuração de Cache e Timeouts ---
-CACHE_PRECO_SECONDS = 60  # 1 minuto (mais agressivo para preços em tempo real)
-API_TIMEOUT_SECONDS = 2  # Reduzido de 5 para 2 segundos (otimizado)
-FEEDPARSER_TIMEOUT_SECONDS = 3  # Reduzido de 10 para 3 segundos
+# --- Configuração de Timeouts e Ativos ---
+FEEDPARSER_TIMEOUT_SECONDS = 3
+MOEDAS_FIAT = {"USD", "EUR", "GBP", "JPY", "ARS", "CHF", "AUD", "CAD", "CNY", "MXN"}
+ARQUIVO_ALERTAS = 'memoria_alertas.json'
+ARQUIVO_PREFERENCIAS = 'preferencias_usuarios.json'
 
 # --- Estrutura Escalável de Alertas ---
 
@@ -89,15 +88,19 @@ FONTES_NOTICIAS = {
 
 # --- Formatação e utilidades ---
 
-def speak():
+def _hora_brasilia() -> int:
+    """Retorna a hora atual no fuso horário de Brasília (UTC-3)."""
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).hour
+
+
+def speak() -> str:
     """Retorna uma saudação baseada na hora do dia (horário de Brasília)."""
-    hora_atual = (datetime.now(timezone.utc) - timedelta(hours=3)).hour
+    hora_atual = _hora_brasilia()
     if hora_atual <= 12:
         return "Tenha um excelente dia! ☀️"
-    elif hora_atual <= 18:
+    if hora_atual <= 18:
         return "Boa tarde! 🌤️"
-    else:
-        return "Boa noite! 🌙"
+    return "Boa noite! 🌙"
 
 def formatar_variacao(variacao_str):
     """
@@ -155,170 +158,151 @@ MANUAL_COMANDOS = {
 
 # --- Persistência em disco (JSON) ---
 
-def carregar_alertas() -> dict:
-    """Carrega alertas do disco. Reseta para vazio se o arquivo estiver corrompido."""
+def _carregar_json(caminho: str, rotulo: str) -> Dict[str, Any]:
+    """Carrega um dicionário de um arquivo JSON, retornando {} em caso de erro."""
     try:
-        with open('memoria_alertas.json', 'r', encoding='utf-8') as arquivo:
+        with open(caminho, 'r', encoding='utf-8') as arquivo:
             conteudo = arquivo.read().strip()
             if not conteudo:
                 return {}
-            return json.loads(conteudo)
+            dados = json.loads(conteudo)
+            if not isinstance(dados, dict):
+                logger.warning(f"{rotulo} com estrutura inválida, resetando.")
+                return {}
+            return dados
     except FileNotFoundError:
         return {}
     except json.JSONDecodeError as e:
-        logger.error(f"memoria_alertas.json corrompido, resetando: {e}")
+        logger.error(f"❌ {caminho} corrompido, resetando: {e}")
         return {}
     except Exception as e:
-        logger.error(f"Erro ao carregar alertas: {e}")
+        logger.error(f"❌ Erro ao carregar {rotulo}: {e}")
         return {}
+
+
+def _salvar_json(caminho: str, dados: Dict[str, Any], rotulo: str) -> None:
+    """Salva um dicionário em arquivo JSON de forma thread-safe."""
+    with lock_io:
+        try:
+            with open(caminho, 'w', encoding='utf-8') as arquivo:
+                json.dump(dados.copy(), arquivo, indent=2, ensure_ascii=False)
+        except IOError as e:
+            logger.error(f"❌ Erro de I/O ao salvar {rotulo}: {e}")
+        except Exception as e:
+            logger.error(f"❌ Erro inesperado ao salvar {rotulo}: {e}")
+
+
+def carregar_alertas() -> dict:
+    """Carrega alertas do disco. Reseta para vazio se o arquivo estiver corrompido."""
+    return _carregar_json(ARQUIVO_ALERTAS, "alertas")
+
 
 def salvar_memoria(alertas: Dict[str, Any]) -> None:
     """Salva alertas em disco com tratamento de erro específico."""
-    with lock_io:
-        try:
-            alertas_copy = alertas.copy()
-            with open('memoria_alertas.json', 'w', encoding='utf-8') as arquivo:
-                json.dump(alertas_copy, arquivo, indent=2, ensure_ascii=False)
-        except IOError as e:
-            logger.error(f"❌ Erro de I/O ao salvar alertas: {e}")
-        except Exception as e:
-            logger.error(f"❌ Erro inesperado ao salvar alertas: {e}")
+    _salvar_json(ARQUIVO_ALERTAS, alertas, "alertas")
+
 
 def carregar_preferencias() -> Dict[str, Any]:
     """Carrega preferências do usuário com validação."""
-    try:
-        with open('preferencias_usuarios.json', 'r', encoding='utf-8') as arquivo:
-            prefs = json.load(arquivo)
-            # Validação de estrutura mínima
-            if not isinstance(prefs, dict):
-                logger.warning("Preferências corrompidas, resetando")
-                return {}
-            return prefs
-    except FileNotFoundError:
-        return {}
-    except json.JSONDecodeError as e:
-        logger.error(f"❌ Erro ao decodificar preferências: {e}")
-        return {}
-    except Exception as e:
-        logger.error(f"❌ Erro ao carregar preferências: {e}")
-        return {}
+    return _carregar_json(ARQUIVO_PREFERENCIAS, "preferências")
+
 
 def salvar_preferencias(prefs: Dict[str, Any]) -> None:
     """Salva preferências do usuário com tratamento de erro específico."""
-    with lock_io:
-        try:
-            prefs_copy = prefs.copy()
-            with open('preferencias_usuarios.json', 'w', encoding='utf-8') as arquivo:
-                json.dump(prefs_copy, arquivo, indent=2, ensure_ascii=False)
-        except IOError as e:
-            logger.error(f"❌ Erro de I/O ao salvar preferências: {e}")
-        except Exception as e:
-            logger.error(f"❌ Erro inesperado ao salvar preferências: {e}")
+    _salvar_json(ARQUIVO_PREFERENCIAS, prefs, "preferências")
+
 
 def buscar_preco_ativo(moeda: str, tipo: str = "cripto") -> Optional[float]:
     """
     Busca preço de ativo com roteamento inteligente.
-    
+
     Args:
         moeda: Símbolo da moeda (BTC, USD, etc)
         tipo: Tipo de ativo ("cripto", "fiat" ou "acao")
-    
+
     Returns:
         Preço em float ou None se indisponível
     """
-    MOEDAS_FIAT = {"USD", "EUR", "GBP", "JPY", "ARS", "CHF", "AUD", "CAD", "CNY", "MXN"}
-    
     try:
         if tipo == "fiat" or moeda.upper() in MOEDAS_FIAT:
             return buscar_preco_hgbrasil(moeda)
-        elif tipo == "cripto":
+        if tipo == "cripto":
             preco = buscar_preco_coingecko(moeda)
-            # HG Brasil também tem cotação do Bitcoin como fallback, podemos tentar se CoinGecko falhar
             if not preco and moeda.upper() == 'BTC':
                 preco = buscar_preco_hgbrasil('BTC')
             return preco
-        # Tipo "acao" será implementado com API de bolsa
-        elif tipo == "acao":
+        if tipo == "acao":
             logger.warning(f"Tipo 'acao' ainda não implementado para {moeda}")
             return None
     except Exception as e:
         logger.error(f"Erro ao buscar preço de {moeda} ({tipo}): {e}")
         return None
+    return None
+
+
+def _saudacao_jornal() -> str:
+    """Retorna a saudação do jornal matinal conforme o horário de Brasília."""
+    hora_atual = _hora_brasilia()
+    if hora_atual <= 12:
+        return "Aqui estão as notícias para começar seu dia! ☀️"
+    if hora_atual <= 18:
+        return "Vamos dar uma olhada nas notícias do dia? 🌤️"
+    return "Confira as últimas notícias para fechar seu dia bem informado! 🌙"
+
+
+def _formatar_cotacoes_favoritas(pref: Dict[str, Any], texto_indisponivel: str) -> str:
+    """Formata a lista de cotações das moedas favoritas do usuário."""
+    moedas = pref.get('moedas', [])
+    if not moedas:
+        return ""
+
+    linhas = []
+    tipos = pref.get('moedas_tipos', {})
+    for moeda in moedas:
+        preco = buscar_preco_ativo(moeda, tipos.get(moeda, 'cripto'))
+        if preco:
+            linhas.append(f"• {moeda}: R$ {preco:.2f}")
+        else:
+            linhas.append(f"• {moeda}: {texto_indisponivel}")
+    return "\n".join(linhas) + "\n"
 
 
 def compilar_jornal(chat_id: str, pref: Dict[str, Any]) -> str:
-    """
-    Compila jornal com notícias RSS e cotações de moedas favoritas.
-    
-    Returns:
-        String formatada com notícias e cotações
-    """
+    """Compila jornal com notícias RSS e cotações de moedas favoritas."""
     fonte_chave = pref.get('jornal_fonte', 'g1_economia')
-    url = FONTES_NOTICIAS.get(fonte_chave, FONTES_NOTICIAS['g1_economia'])['url']
-    nome_fonte = FONTES_NOTICIAS.get(fonte_chave, FONTES_NOTICIAS['g1_economia'])['nome']
-    
-    def speak_jornal():
-        hora_atual = (datetime.now(timezone.utc) - timedelta(hours=3)).hour
-        if hora_atual <= 12:
-            return "Aqui estão as notícias para começar seu dia! ☀️"
-        elif hora_atual <= 18:
-            return "Vamos dar uma olhada nas notícias do dia? 🌤️"
-        else:
-            return "Confira as últimas notícias para fechar seu dia bem informado! 🌙"
+    fonte_info = FONTES_NOTICIAS.get(fonte_chave, FONTES_NOTICIAS['g1_economia'])
+    url = fonte_info['url']
+    nome_fonte = fonte_info['nome']
 
-    texto = speak_jornal() + "\n"
-    
+    texto = _saudacao_jornal() + "\n"
+
     try:
-        # Timeout otimizado: 3s para feeds RSS
-        resposta = requests.get(url, timeout=3)
+        resposta = requests.get(url, timeout=FEEDPARSER_TIMEOUT_SECONDS)
         feed = feedparser.parse(resposta.text)
-        if feed.bozo:  # Aviso do feedparser sobre problemas
+        if feed.bozo:
             logger.warning(f"Feed RSS pode estar malformado: {url}")
-        
-        noticia_count = 0
-        for noticia in feed.entries[:3]:
-            try:
-                texto += f"🔹 {noticia.get('title', 'Sem título')} {noticia.get('link', '')}\n"
-                noticia_count += 1
-            except AttributeError as e:
-                logger.warning(f"Erro ao processar notícia: {e}")
-                continue
-        
-        if noticia_count == 0:
+
+        noticias = [
+            f"🔹 {noticia.get('title', 'Sem título')} {noticia.get('link', '')}\n"
+            for noticia in feed.entries[:3]
+        ]
+        if noticias:
+            texto += "".join(noticias)
+        else:
             texto += "⚠️ Nenhuma notícia disponível no momento.\n"
     except Exception as e:
         logger.error(f"Erro ao buscar RSS de {nome_fonte}: {e}")
         texto += "⚠️ Módulo de notícias indisponível hoje.\n"
-        
-    moedas = pref.get('moedas', [])
-    if moedas:
-        texto += "\n *Suas Moedas Favoritas:*\n"
-        for m in moedas:
-            tipo = pref.get('moedas_tipos', {}).get(m, 'cripto')  # Novo: tipo de moeda
-            preco = buscar_preco_ativo(m, tipo)
-            if preco:
-                texto += f"• {m}: R$ {preco:.2f}\n"
-            else:
-                texto += f"• {m}: indisponível hoje.\n"
+
+    cotacoes = _formatar_cotacoes_favoritas(pref, "indisponível hoje.")
+    if cotacoes:
+        texto += f"\n *Suas Moedas Favoritas:*\n{cotacoes}"
     return texto
 
+
 def compilar_radar(pref: Dict[str, Any]) -> Optional[str]:
-    """
-    Compila radar de mercado com cotações em tempo real.
-    
-    Returns:
-        String formatada com preços ou None se sem moedas
-    """
-    moedas = pref.get('moedas', [])
-    if not moedas:
+    """Compila radar de mercado com cotações em tempo real."""
+    cotacoes = _formatar_cotacoes_favoritas(pref, "indisponível.")
+    if not cotacoes:
         return None
-    
-    texto = "📡 *RADAR DE MERCADO (90 min)*\n\n"
-    for m in moedas:
-        tipo = pref.get('moedas_tipos', {}).get(m, 'cripto')  # Novo: tipo de moeda
-        preco = buscar_preco_ativo(m, tipo)
-        if preco:
-            texto += f"• {m}: R$ {preco:.2f}\n"
-        else:
-            texto += f"• {m}: indisponível.\n"
-    return texto
+    return f"📡 *RADAR DE MERCADO (90 min)*\n\n{cotacoes}"

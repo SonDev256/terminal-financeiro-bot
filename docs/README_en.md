@@ -1,6 +1,6 @@
 # Financial Terminal — Telegram Bot
 
-[![PT-BR](https://img.shields.io/badge/Portugu%C3%AAs-PT--BR-green)](README.md)
+[![PT-BR](https://img.shields.io/badge/Portugu%C3%AAs-PT--BR-green)](../README.md)
 [![EN](https://img.shields.io/badge/English-EN-blue)](README_en.md)
 
 Modular Telegram bot for real-time financial monitoring. Check fiat and crypto quotes, set custom price alerts, and automate morning briefs with RSS news feeds.

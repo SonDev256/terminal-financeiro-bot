@@ -1,7 +1,7 @@
 # Terminal Financeiro — Bot Telegram
 
 [![PT-BR](https://img.shields.io/badge/Portugu%C3%AAs-PT--BR-green)](README.md)
-[![EN](https://img.shields.io/badge/English-EN-blue)](README_en.md)
+[![EN](https://img.shields.io/badge/English-EN-blue)](docs/README_en.md)
 
 Bot Telegram modular para monitoramento financeiro em tempo real. Consulte cotações de moedas e criptomoedas, configure alertas de preço personalizados e automatize resumos matinais com feeds de notícias.
 
@@ -45,8 +45,8 @@ O Terminal Financeiro (v2.3) está rodando na nuvem (Google Cloud) e aberto para
 
 ### 1. Clonar o repositório
 ```bash
-git clone https://github.com/AlysonRN/terminal-financeiro.git
-cd terminal-financeiro
+git clone https://github.com/Alyson256/terminal-financeiro-bot.git
+cd terminal-financeiro-bot
 ```
 
 ### 2. Criar o ambiente virtual e instalar dependências
@@ -67,7 +67,7 @@ CHAVE_API=seu_token_do_telegram_aqui
 
 ### 4. Executar
 ```bash
-python main.py
+python Backend/main.py
 ```
 
 ---
@@ -97,24 +97,28 @@ python main.py
 O projeto é dividido em três camadas com responsabilidades bem definidas:
 
 ```
-main.py     → Roteamento: handlers de comandos, callbacks e entrypoint
+Backend/main.py           → Roteamento: handlers de comandos, callbacks e entrypoint
   ↓
-util.py     → Lógica: persistência JSON, formatadores e compiladores de texto
+Backend/util.py           → Lógica: persistência JSON, formatadores e compiladores de texto
   ↓
-API.py      → Conectividade: requisições às APIs externas (Binance, AwesomeAPI)
+Backend/apifinanceira.py  → Conectividade: requisições às APIs externas (HG Brasil, CoinGecko)
 ```
 
 ### Estrutura de arquivos
 ```
 .
-├── main.py                    # Entrypoint e handlers do bot
-├── API.py                     # Funções de busca de preço
-├── util.py                    # Utilitários, persistência e compiladores
+├── Backend/
+│   ├── main.py                # Entrypoint e handlers do bot
+│   ├── apifinanceira.py       # Funções de busca de preço
+│   └── util.py                # Utilitários, persistência e compiladores
+├── docs/
+│   ├── CHANGELOG.md
+│   ├── CONTRIBUTING.md
+│   └── README_en.md           # Documentação em inglês
 ├── requirements.txt           # Dependências do projeto
 ├── .env                       # Token do bot (não commitar)
 ├── .gitignore
-├── CHANGELOG.md
-├── CONTRIBUTING.md
+├── README.md
 └── LICENSE
 ```
 

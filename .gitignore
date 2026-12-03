@@ -3,6 +3,7 @@
 .env.local
 .venv/
 venv/
+.bat
 
 # Python
 __pycache__/
